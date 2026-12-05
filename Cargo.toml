@@ -1,6 +1,6 @@
 [package]
 name = "rmail"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 authors = ["Ted Lazaros"]
 license = "GPL-3.0-only"
@@ -16,6 +16,7 @@ memchr = "2.8.3"
 memmap2 = "0.9.12"
 rfd = "0.18"
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
+sys-locale = "0.3"
 webbrowser = "1"
 
 [build-dependencies]

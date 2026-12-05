@@ -1,0 +1,119 @@
+# Greek translation of rmail. msgid is the English text in ui/app.slint.
+msgid ""
+msgstr ""
+"Language: el\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "(no subject)"
+msgstr "(χωρίς θέμα)"
+
+msgid ".mbox file"
+msgstr "αρχείο .mbox"
+
+msgid "Inbox"
+msgstr "Εισερχόμενα"
+
+msgid "Sent"
+msgstr "Απεσταλμένα"
+
+msgid "All"
+msgstr "Όλα"
+
+msgid "Theme: system"
+msgstr "Θέμα: όπως το σύστημα"
+
+msgid "Theme: light"
+msgstr "Θέμα: φωτεινό"
+
+msgid "Theme: dark"
+msgstr "Θέμα: σκούρο"
+
+msgid "Settings and about"
+msgstr "Ρυθμίσεις και πληροφορίες"
+
+msgid "Open file…"
+msgstr "Άνοιγμα αρχείου…"
+
+msgid "Search sender, subject, labels…"
+msgstr "Αναζήτηση σε αποστολέα, θέμα, ετικέτες…"
+
+msgid "Select a message"
+msgstr "Επιλέξτε ένα μήνυμα"
+
+msgid "Open an .mbox file to start"
+msgstr "Ανοίξτε ένα αρχείο .mbox για να ξεκινήσετε"
+
+msgid "To: {}"
+msgstr "Προς: {}"
+
+msgid "View in browser"
+msgstr "Προβολή στον browser"
+
+msgid "Open"
+msgstr "Άνοιγμα"
+
+msgid "Save…"
+msgstr "Αποθήκευση…"
+
+msgid "Settings"
+msgstr "Ρυθμίσεις"
+
+msgid "Close"
+msgstr "Κλείσιμο"
+
+msgid "Appearance"
+msgstr "Εμφάνιση"
+
+msgid "Font size of the message text"
+msgstr "Μέγεθος γραμμάτων στο κείμενο μηνύματος"
+
+msgid "Font size of the message list"
+msgstr "Μέγεθος γραμμάτων στη λίστα μηνυμάτων"
+
+msgid "About"
+msgstr "Σχετικά"
+
+msgid "Version {}"
+msgstr "Έκδοση {}"
+
+msgid "A fast reader for large .mbox files (e.g. Google Takeout), read-only. It never connects anywhere."
+msgstr "Γρήγορη προβολή μεγάλων αρχείων .mbox (π.χ. Google Takeout), μόνο για ανάγνωση. Δεν συνδέεται πουθενά."
+
+msgid "Authors: {}"
+msgstr "Δημιουργοί: {}"
+
+msgid "License: GNU General Public License v3.0. You may use, change and share it under the same terms."
+msgstr "Άδεια: GNU General Public License v3.0. Μπορείτε να τη χρησιμοποιείτε, να την αλλάζετε και να τη μοιράζεστε με τους ίδιους όρους."
+
+msgid "Open source libraries"
+msgstr "Βιβλιοθήκες ανοιχτού κώδικα"
+
+msgid "Reading…"
+msgstr "Ανάγνωση…"
+
+msgid "Reading… {}%"
+msgstr "Ανάγνωση… {}%"
+
+msgid "Could not open: {}"
+msgstr "Δεν άνοιξε: {}"
+
+msgid "Could not save: {}"
+msgstr "Δεν αποθηκεύτηκε: {}"
+
+msgid "All files"
+msgstr "Όλα τα αρχεία"
+
+msgid "no program is set for this file type"
+msgstr "δεν υπάρχει πρόγραμμα για αυτόν τον τύπο αρχείου"
+
+msgid "“{}” is an executable file, so rmail does not open it. Save it with a right click if you trust it."
+msgstr "Το «{}» είναι εκτελέσιμο αρχείο και δεν ανοίγει από το rmail. Αποθηκεύστε το με δεξί click, αν το εμπιστεύεστε."
+
+msgid "Language"
+msgstr "Γλώσσα"
+
+msgid "System default"
+msgstr "Όπως το σύστημα"

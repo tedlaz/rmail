@@ -57,7 +57,7 @@ fn refresh(ui: &App) {
 fn load(ui: &App, path: PathBuf) {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     ui.set_file_name(name.into());
-    ui.set_status("Ανάγνωση…".into());
+    ui.set_status(Tr::get(ui).invoke_reading());
     ui.set_selected(-1);
     let weak = ui.as_weak();
     std::thread::spawn(move || {
@@ -68,15 +68,15 @@ fn load(ui: &App, path: PathBuf) {
         let data = match opened {
             Ok(m) => Arc::new(m),
             Err(e) => {
-                let msg = format!("Δεν άνοιξε: {e}");
-                let _ = weak.upgrade_in_event_loop(move |ui| ui.set_status(msg.into()));
+                let e = e.to_string();
+                let _ = weak.upgrade_in_event_loop(move |ui| ui.set_status(Tr::get(&ui).invoke_cannot_open(e.into())));
                 return;
             }
         };
         let w = weak.clone();
         let entries = mail::index(&data, |i, n| {
-            let msg = format!("Ανάγνωση… {}%", i * 100 / n.max(1));
-            let _ = w.upgrade_in_event_loop(move |ui| ui.set_status(msg.into()));
+            let p = (i * 100 / n.max(1)) as i32;
+            let _ = w.upgrade_in_event_loop(move |ui| ui.set_status(Tr::get(&ui).invoke_reading_percent(p)));
         });
         let _ = weak.upgrade_in_event_loop(move |ui| {
             STATE.with_borrow_mut(|st| {
@@ -129,12 +129,11 @@ const EXECUTABLE: [&str; 27] = [
 ];
 
 /// The attachment as a file to open: %TEMP%/rmail/<message>/<name>, marked as from the internet.
-fn attachment_file(message: usize, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+/// `None` for an executable, which is not opened.
+fn attachment_file(message: usize, name: &str, bytes: &[u8]) -> std::io::Result<Option<PathBuf>> {
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
     if EXECUTABLE.contains(&ext.as_str()) {
-        return Err(std::io::Error::other(format!(
-            "το «{name}» είναι εκτελέσιμο αρχείο και δεν ανοίγει από το rmail. Αποθηκεύστε το με δεξί click, αν το εμπιστεύεστε."
-        )));
+        return Ok(None);
     }
     // The name comes from the mail: no folders, nothing Windows refuses in a file name.
     let safe: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) || c.is_control() { '_' } else { c }).collect();
@@ -148,13 +147,13 @@ fn attachment_file(message: usize, name: &str, bytes: &[u8]) -> std::io::Result<
     // Mark of the Web: Office opens it in Protected View, SmartScreen checks it.
     #[cfg(windows)]
     let _ = std::fs::write(format!("{}:Zone.Identifier", file.display()), "[ZoneTransfer]\r\nZoneId=3\r\n");
-    Ok(file)
+    Ok(Some(file))
 }
 
 #[test]
 fn attachment_files() {
-    assert!(attachment_file(usize::MAX, "Τιμολόγιο.PDF.exe", b"x").is_err());
-    let f = attachment_file(usize::MAX, r#"..\a:b*c, 1.pdf"#, b"pdf").unwrap();
+    assert!(attachment_file(usize::MAX, "Τιμολόγιο.PDF.exe", b"x").unwrap().is_none());
+    let f = attachment_file(usize::MAX, r#"..\a:b*c, 1.pdf"#, b"pdf").unwrap().unwrap();
     assert_eq!(f.file_name().unwrap(), "_a_b_c, 1.pdf");
     assert_eq!(std::fs::read(&f).unwrap(), b"pdf");
     #[cfg(windows)]
@@ -175,7 +174,7 @@ fn open_with_system(file: &std::path::Path) -> std::io::Result<()> {
     };
     // A value up to 32 is an error code; 31 means no program is set for this type.
     match r as isize {
-        31 => Err(std::io::Error::other("δεν υπάρχει πρόγραμμα για αυτόν τον τύπο αρχείου")),
+        31 => Err(std::io::ErrorKind::Unsupported.into()),
         n if n <= 32 => Err(std::io::Error::last_os_error()),
         _ => Ok(()),
     }
@@ -267,6 +266,18 @@ fn settings(ui: &App) {
     if let Some(n) = font("font-list") {
         ui.set_list_font(n);
     }
+    let language = setting("language").and_then(|s| s.trim().parse().ok()).filter(|l| (0..3).contains(l));
+    if let Some(l) = language {
+        ui.set_language(l);
+        apply_language(l);
+    }
+}
+
+/// 0 follows the system, 1 Greek, 2 English (the texts as written in ui/app.slint).
+fn apply_language(language: i32) {
+    let system_greek = || sys_locale::get_locale().is_some_and(|l| l.starts_with("el"));
+    let greek = language == 1 || (language == 0 && system_greek());
+    let _ = slint::select_bundled_translation(if greek { "el" } else { "" });
 }
 
 /// 0 follows the system, 1 light, 2 dark.
@@ -309,14 +320,20 @@ fn main() -> Result<(), slint::PlatformError> {
         save_setting("font-list", &list.to_string());
     });
 
+    ui.on_set_language(|l| {
+        apply_language(l);
+        save_setting("language", &l.to_string());
+    });
+
     let w = weak.clone();
     ui.on_open_file(move || {
+        let ui = w.unwrap();
         if let Some(p) = rfd::FileDialog::new()
             .add_filter("mbox", &["mbox", "mbx"])
-            .add_filter("Όλα τα αρχεία", &["*"])
+            .add_filter(Tr::get(&ui).invoke_all_files().as_str(), &["*"])
             .pick_file()
         {
-            load(&w.unwrap(), p);
+            load(&ui, p);
         }
     });
 
@@ -336,26 +353,40 @@ fn main() -> Result<(), slint::PlatformError> {
     let w = weak.clone();
     ui.on_open_message(move |i| open_message(&w.unwrap(), i as usize));
 
-    ui.on_open_attachment(|i| {
-        let file = STATE.with_borrow(|st| st.attachments.get(i as usize).map(|(n, b)| attachment_file(st.message, n, b)));
-        let Some(file) = file else { return };
-        if let Err(e) = file.and_then(|f| open_with_system(&f)) {
-            rfd::MessageDialog::new().set_description(format!("Δεν άνοιξε: {e}")).show();
-        }
+    let w = weak.clone();
+    ui.on_open_attachment(move |i| {
+        let ui = w.unwrap();
+        let tr = Tr::get(&ui);
+        let file = STATE.with_borrow(|st| {
+            let (name, bytes) = st.attachments.get(i as usize)?;
+            Some((name.clone(), attachment_file(st.message, name, bytes)))
+        });
+        let Some((name, file)) = file else { return };
+        let message = match file.and_then(|f| f.map(|f| open_with_system(&f)).transpose()) {
+            Ok(Some(())) => return,
+            Ok(None) => tr.invoke_executable(name.into()),
+            Err(e) if e.kind() == std::io::ErrorKind::Unsupported => tr.invoke_cannot_open(tr.invoke_no_program()),
+            Err(e) => tr.invoke_cannot_open(e.to_string().into()),
+        };
+        rfd::MessageDialog::new().set_description(message.as_str()).show();
     });
 
-    ui.on_save_attachment(|i| {
+    let w = weak.clone();
+    ui.on_save_attachment(move |i| {
+        let ui = w.unwrap();
         STATE.with_borrow(|st| {
             let Some((name, bytes)) = st.attachments.get(i as usize) else { return };
             if let Some(dest) = rfd::FileDialog::new().set_file_name(name).save_file() {
                 if let Err(e) = std::fs::write(&dest, bytes) {
-                    rfd::MessageDialog::new().set_description(format!("Δεν αποθηκεύτηκε: {e}")).show();
+                    let message = Tr::get(&ui).invoke_not_saved(e.to_string().into());
+                    rfd::MessageDialog::new().set_description(message.as_str()).show();
                 }
             }
         });
     });
 
-    ui.on_open_html(|| {
+    let w = weak.clone();
+    ui.on_open_html(move || {
         // The message as the sender wrote it, in the user's browser. The policy lets in only what the
         // message carries itself: no scripts, and no remote images or tracking pixels.
         const HEAD: &str = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" \
@@ -363,7 +394,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let file = std::env::temp_dir().join("rmail-message.html");
         let written = STATE.with_borrow(|st| std::fs::write(&file, format!("{HEAD}{}", st.html)));
         if let Err(e) = written.and_then(|_| webbrowser::open(&file.to_string_lossy())) {
-            rfd::MessageDialog::new().set_description(format!("Δεν άνοιξε: {e}")).show();
+            let message = Tr::get(&w.unwrap()).invoke_cannot_open(e.to_string().into());
+            rfd::MessageDialog::new().set_description(message.as_str()).show();
         }
     });
 
@@ -427,7 +459,7 @@ fn window_controls(ui: &App) {
 }
 
 /// Renders the window off screen with the same CPU renderer, to look at the design without a display:
-/// `RMAIL_MBOX=path RMAIL_PICK=n RMAIL_VIEW=0|1|2 RMAIL_DARK=1 RMAIL_SETTINGS=0|1 cargo test --release screenshot::screenshot -- --ignored --exact`
+/// `RMAIL_MBOX=path RMAIL_PICK=n RMAIL_VIEW=0|1|2 RMAIL_DARK=1 RMAIL_SETTINGS=0|1 RMAIL_LANG=1|2 cargo test --release screenshot::screenshot -- --ignored --exact`
 #[cfg(test)]
 mod screenshot {
     use super::*;
@@ -517,6 +549,10 @@ mod screenshot {
         ui.window().set_size(slint::PhysicalSize::new(w, h));
         ui.set_theme(env("RMAIL_THEME").and_then(|t| t.parse().ok()).unwrap_or(0));
         settings(&ui);
+        if let Some(l) = env("RMAIL_LANG").and_then(|t| t.parse().ok()) {
+            ui.set_language(l);
+            apply_language(l);
+        }
         if let Some(tab) = env("RMAIL_SETTINGS").and_then(|t| t.parse().ok()) {
             ui.set_show_settings(true);
             ui.set_settings_tab(tab);

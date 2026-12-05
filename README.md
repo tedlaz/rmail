@@ -5,7 +5,7 @@ It is read-only: it never sends mail, never changes the file and never connects 
 
 Written in Rust with [Slint](https://slint.dev). Rendering is done on the CPU, no GPU needed.
 
-The user interface is in Greek.
+The user interface is in English and Greek. It follows the system language, or the choice in Settings.
 
 ## Features
 
@@ -15,15 +15,15 @@ The user interface is in Greek.
 - **Greek text.** Old messages in Windows-1253 are recovered, even when they declare Latin-1 or no charset at all.
 - **HTML messages.**
   - In the app they show as formatted text: bold, italics, lists, quotes and links.
-  - **Προβολή στον browser** (view in browser) shows the message exactly as the sender wrote it, inline images included.
+  - **View in browser** shows the message exactly as the sender wrote it, inline images included.
   - In the browser, remote images (and so tracking pixels) and scripts are blocked.
 - **Attachments.**
-  - A click opens one in its default program. A right click offers **Αποθήκευση…** (save).
+  - A click opens one in its default program. A right click offers **Save…**.
   - Executables (`.exe`, `.bat`, `.js`, `.msi`, …) are never opened from a mail, only saved.
   - On Windows, opened files carry the Mark of the Web, so Office opens them in Protected View.
 - **Links** open in your own browser.
 - **Theme**: follow the system, light or dark.
-- **Settings** (cog button): separate font sizes for the message text and the message list, and an About page.
+- **Settings** (cog button): separate font sizes for the message text and the message list, the language, and an About page.
 - **Remembers** the last file opened and opens it again at the next start.
 
 ## Download
@@ -42,13 +42,13 @@ The macOS app is not signed: the first time, open it with right click › Open.
 ## Usage
 
 1. Export your Gmail from [Google Takeout](https://takeout.google.com) (MBOX format).
-2. Start rmail and press **Άνοιγμα αρχείου…** (open file), or give the file on the command line:
+2. Start rmail and press **Open file…**, or give the file on the command line:
 
    ```
    rmail path/to/file.mbox
    ```
 
-Settings (theme, font sizes, last file) are kept as small text files in:
+Settings (theme, font sizes, language, last file) are kept as small text files in:
 
 | System | Folder |
 |---|---|
@@ -89,7 +89,7 @@ A few tests only run when asked (`--ignored`):
 - **Screenshot without a display**, with the same renderer. Writes `screenshot.png`.
 
   ```
-  RMAIL_MBOX=path RMAIL_PICK=3 RMAIL_VIEW=0 RMAIL_DARK=1 RMAIL_SETTINGS=1 \
+  RMAIL_MBOX=path RMAIL_PICK=3 RMAIL_VIEW=0 RMAIL_DARK=1 RMAIL_SETTINGS=1 RMAIL_LANG=2 \
     cargo test --release screenshot::screenshot -- --ignored --exact
   ```
 
@@ -99,6 +99,7 @@ A few tests only run when asked (`--ignored`):
   | `RMAIL_VIEW=0\|1\|2` | Inbox, Sent or All |
   | `RMAIL_DARK=1` | dark theme |
   | `RMAIL_SETTINGS=0\|1` | opens the settings on the Appearance or About tab |
+  | `RMAIL_LANG=1|2` | Greek or English |
   | `RMAIL_SHOT=file.png` | another output file |
 
 - **Icons.** Rebuilds `ui/icon.png`, `ui/icon.ico` and `ui/icon.icns` from the app's logo (`Logo` in `ui/app.slint`):
@@ -113,9 +114,16 @@ A few tests only run when asked (`--ignored`):
 |---|---|
 | `src/mail.rs` | mbox reading, charsets, HTML to text |
 | `src/main.rs` | the app: state, settings, window, attachments |
-| `ui/app.slint` | the whole user interface |
+| `ui/app.slint` | the whole user interface, texts in English |
+| `translations/el/LC_MESSAGES/rmail.po` | the Greek translation, built into the program |
 | `build.rs` | compiles the UI; the `.exe` icon on Windows |
 | `.github/workflows/build.yml` | builds and packages for Windows, Linux and macOS; publishes releases |
+
+### Translations
+
+UI texts are written in English inside `@tr("…")` in `ui/app.slint`; texts the Rust code shows come from the `Tr` global there.
+A new text needs its Greek line in `translations/el/LC_MESSAGES/rmail.po`, or it shows in English.
+Another language is another folder, e.g. `translations/de/LC_MESSAGES/rmail.po`, plus an entry in the language list.
 
 ### Releasing
 
