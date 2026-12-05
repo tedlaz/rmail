@@ -1,0 +1,38 @@
+[package]
+name = "rmail"
+version = "0.1.0"
+edition = "2024"
+authors = ["Ted Lazaros"]
+license = "GPL-3.0-only"
+description = "Fast read-only viewer for large .mbox files (Google Takeout), CPU-rendered"
+publish = false
+
+[dependencies]
+encoding_rs = "0.8"
+html2text = "0.17"
+mail-parser = "1"
+base64 = "0.23"
+memchr = "2.8.3"
+memmap2 = "0.9.12"
+rfd = "0.18"
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
+webbrowser = "1"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[dev-dependencies]
+png = "0.18.1"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

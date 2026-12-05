@@ -1,0 +1,621 @@
+import { LineEdit, Button, ListView, ScrollView, Palette, SpinBox, TabWidget, AboutSlint } from "std-widgets.slint";
+export { Palette }
+
+export struct Row {
+    who: string,
+    subject: string,
+    date: string,
+    labels: string,
+    idx: int,
+}
+
+component Muted inherits Text {
+    color: Palette.foreground.transparentize(0.45);
+    font-size: 12px;
+    vertical-alignment: center;
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <int> count;
+    in property <bool> active;
+    callback clicked;
+    height: 32px;
+    border-radius: 16px;
+    background: active ? Palette.accent-background : ta.has-hover ? Palette.background : transparent;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 6px;
+        spacing: 8px;
+        Text {
+            text: root.label;
+            vertical-alignment: center;
+            font-weight: 600;
+            color: root.active ? Palette.accent-foreground : Palette.foreground;
+        }
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 20px;
+            min-width: 30px;
+            border-radius: 10px;
+            background: root.active ? Palette.accent-foreground.transparentize(0.75) : Palette.foreground.transparentize(0.9);
+            HorizontalLayout {
+                padding-left: 7px;
+                padding-right: 7px;
+                Text {
+                    text: root.count;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    color: root.active ? Palette.accent-foreground : Palette.foreground;
+                }
+            }
+        }
+    }
+}
+
+// Minimize, maximize/restore and close, drawn as on Windows 11.
+component CaptionButton inherits Rectangle {
+    in property <int> kind; // 0 minimize, 1 maximize, 2 restore, 3 close
+    callback clicked;
+    width: 46px;
+    background: ta.pressed ? (kind == 3 ? #c42b1ccc : Palette.foreground.transparentize(0.82))
+        : ta.has-hover ? (kind == 3 ? #c42b1c : Palette.foreground.transparentize(0.9)) : transparent;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Path {
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke-width: 1px;
+        stroke: root.kind == 3 && ta.has-hover ? white : Palette.foreground;
+        commands: root.kind == 0 ? "M 0 5 L 10 5"
+            : root.kind == 1 ? "M 0.5 0.5 L 9.5 0.5 L 9.5 9.5 L 0.5 9.5 Z"
+            : root.kind == 2 ? "M 0.5 2.5 L 7.5 2.5 L 7.5 9.5 L 0.5 9.5 Z M 2.5 2.5 L 2.5 0.5 L 9.5 0.5 L 9.5 7.5 L 7.5 7.5"
+            : "M 0 0 L 10 10 M 10 0 L 0 10";
+    }
+}
+
+// A 16×16 path icon in a hover square.
+component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> filled;
+    in property <string> label;
+    callback clicked;
+    width: 36px;
+    height: 32px;
+    border-radius: 6px;
+    background: ta.has-hover ? Palette.foreground.transparentize(0.9) : transparent;
+    accessible-role: button;
+    accessible-label: label;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Path {
+        width: 16px;
+        height: 16px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        stroke: Palette.foreground;
+        stroke-width: 1.4px;
+        fill: root.filled ? Palette.foreground : transparent;
+        commands: root.icon;
+    }
+}
+
+// An invisible strip at a window edge that resizes the frameless window.
+component ResizeEdge inherits TouchArea {
+    in property <int> direction; // 0 N, 1 S, 2 E, 3 W, 4 NE, 5 NW, 6 SE, 7 SW
+    callback resize(int);
+    mouse-cursor: direction < 2 ? MouseCursor.ns-resize
+        : direction < 4 ? MouseCursor.ew-resize
+        : direction == 4 || direction == 7 ? MouseCursor.nesw-resize : MouseCursor.nwse-resize;
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+            root.resize(root.direction);
+        }
+    }
+}
+
+component MessageRow inherits Rectangle {
+    in property <Row> item;
+    in property <bool> selected;
+    in property <length> font-size: 12px;
+    callback clicked;
+    height: rows.preferred-height;
+    background: selected ? Palette.accent-background.transparentize(0.82) : ta.has-hover ? Palette.alternate-background : transparent;
+    ta := TouchArea { clicked => { root.clicked(); } }
+    Rectangle {
+        x: 0;
+        width: 3px;
+        background: root.selected ? Palette.accent-background : transparent;
+    }
+    rows := VerticalLayout {
+        padding-left: 16px;
+        padding-right: 14px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 3px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.item.who;
+                font-weight: 600;
+                font-size: root.font-size;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Muted { text: root.item.date; font-size: root.font-size; }
+        }
+        Text {
+            text: root.item.subject == "" ? "(χωρίς θέμα)" : root.item.subject;
+            font-size: root.font-size;
+            overflow: elide;
+        }
+        Muted { text: root.item.labels; overflow: elide; font-size: root.font-size - 1px; }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Palette.border.transparentize(0.5);
+    }
+}
+
+component Logo inherits Rectangle {
+    in property <length> size;
+    width: size;
+    height: size;
+    border-radius: size * 8 / 30;
+    background: Palette.accent-background;
+    Text {
+        text: "@";
+        color: Palette.accent-foreground;
+        font-size: size * 18 / 30;
+        font-weight: 700;
+    }
+}
+
+// Rendered to ui/icon.png and ui/icon.ico by the `icon` test; not shown by the app.
+export component AppIcon inherits Window {
+    in property <length> size: 256px;
+    width: size;
+    height: size;
+    background: transparent;
+    Logo { size: root.size; }
+}
+
+export component App inherits Window {
+    title: file-name == "" ? "rmail" : "rmail — " + file-name;
+    icon: @image-url("icon.png");
+    preferred-width: 1320px;
+    preferred-height: 820px;
+    min-width: 900px;
+    min-height: 500px;
+    background: Palette.background;
+    // macOS keeps its own frame (corners, shadow, traffic lights) under a transparent title bar;
+    // elsewhere the window is frameless and draws its own caption buttons.
+    in property <bool> native-controls;
+    // An outline where the system draws none around a frameless window (Linux).
+    in property <bool> outline: true;
+    no-frame: !native-controls;
+
+    in-out property <int> theme; // 0 system, 1 light, 2 dark
+    callback set-theme(int);
+
+    in property <bool> is-maximized;
+    callback drag-window();
+    callback resize-window(int);
+    callback minimize();
+    callback toggle-maximize();
+    callback close-window();
+
+    in property <string> file-name;
+    in property <string> status;
+    in property <bool> loaded;
+    in property <[Row]> rows;
+    in property <int> count-in;
+    in property <int> count-out;
+    in property <int> count-all;
+    in-out property <int> view: 0; // 0 incoming, 1 sent, 2 all
+    in-out property <int> selected: -1;
+
+    in property <string> subject;
+    in property <string> from;
+    in property <string> initial;
+    in property <string> to;
+    in property <string> date;
+    in property <[string]> attachments;
+    in property <styled-text> body;
+
+    callback open-file();
+    callback set-view(int);
+    callback search(string);
+    callback open-message(int);
+    callback open-attachment(int);
+    callback save-attachment(int);
+    callback link(string);
+    in property <bool> has-html;
+    callback open-html();
+
+    // Settings and about: font sizes in px, saved by the app.
+    in-out property <bool> show-settings;
+    in-out property <int> settings-tab;
+    in-out property <int> body-font: 12;
+    in-out property <int> list-font: 12;
+    callback set-fonts(int, int);
+    in property <string> app-version;
+    in property <string> app-authors;
+
+    changed body => { sv.content-y = 0; }
+
+    VerticalLayout {
+    // ---- top bar ----
+    Rectangle {
+        height: 52px;
+        background: Palette.alternate-background;
+        // The empty parts of the bar move the window; a double click maximizes or restores it.
+        TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    root.drag-window();
+                }
+            }
+            double-clicked => { root.toggle-maximize(); }
+        }
+        HorizontalLayout {
+            padding-left: root.native-controls ? 84px : 14px; // room for the macOS traffic lights
+            padding-right: root.native-controls ? 14px : 0;
+            spacing: 10px;
+            Logo { y: (parent.height - self.height) / 2; size: 30px; }
+            VerticalLayout {
+                alignment: center;
+                width: 150px;
+                Text { text: "rmail"; font-size: 16px; font-weight: 700; }
+                Muted { text: root.file-name == "" ? "αρχείο .mbox" : root.file-name; overflow: elide; font-size: 11px; }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 4px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                NavItem {
+                    label: "Εισερχόμενα";
+                    count: root.count-in;
+                    active: root.view == 0;
+                    clicked => { root.view = 0; root.set-view(0); }
+                }
+                NavItem {
+                    label: "Απεσταλμένα";
+                    count: root.count-out;
+                    active: root.view == 1;
+                    clicked => { root.view = 1; root.set-view(1); }
+                }
+                NavItem {
+                    label: "Όλα";
+                    count: root.count-all;
+                    active: root.view == 2;
+                    clicked => { root.view = 2; root.set-view(2); }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Muted { text: root.status; }
+            HorizontalLayout {
+                alignment: center;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                // Cycles the theme: 0 follows the system, 1 light, 2 dark.
+                IconButton {
+                    filled: true;
+                    label: root.theme == 0 ? "Θέμα: όπως το σύστημα" : root.theme == 1 ? "Θέμα: φωτεινό" : "Θέμα: σκούρο";
+                    // half-filled circle / sun / crescent moon
+                    icon: root.theme == 0 ? "M 8 2 A 6 6 0 0 1 8 14 Z M 8 2 A 6 6 0 0 0 8 14 A 6 6 0 0 0 8 2"
+                        : root.theme == 1 ? "M 8 5 A 3 3 0 1 1 7.99 5 Z M 8 0.5 L 8 2.5 M 8 13.5 L 8 15.5 M 0.5 8 L 2.5 8 M 13.5 8 L 15.5 8 M 2.7 2.7 L 4.1 4.1 M 11.9 11.9 L 13.3 13.3 M 2.7 13.3 L 4.1 11.9 M 11.9 4.1 L 13.3 2.7"
+                        : "M 10 1.5 A 6.5 6.5 0 1 0 14.5 10 A 5 5 0 0 1 10 1.5 Z";
+                    clicked => {
+                        root.theme = Math.mod(root.theme + 1, 3);
+                        root.set-theme(root.theme);
+                    }
+                }
+                // a cog: hub ring and eight teeth
+                IconButton {
+                    label: "Ρυθμίσεις και πληροφορίες";
+                    icon: "M 8 5.5 A 2.5 2.5 0 1 1 7.99 5.5 Z M 8 3 A 5 5 0 1 1 7.99 3 Z M 8 0.5 L 8 3 M 8 13 L 8 15.5 M 0.5 8 L 3 8 M 13 8 L 15.5 8 M 2.7 2.7 L 4.5 4.5 M 11.5 11.5 L 13.3 13.3 M 2.7 13.3 L 4.5 11.5 M 11.5 4.5 L 13.3 2.7";
+                    clicked => { root.show-settings = true; }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Άνοιγμα αρχείου…";
+                    primary: !root.loaded;
+                    clicked => { root.open-file(); }
+                }
+            }
+            if !root.native-controls: HorizontalLayout {
+                padding-left: 6px;
+                CaptionButton {
+                    kind: 0;
+                    clicked => { root.minimize(); }
+                }
+                CaptionButton {
+                    kind: root.is-maximized ? 2 : 1;
+                    clicked => { root.toggle-maximize(); }
+                }
+                CaptionButton {
+                    kind: 3;
+                    clicked => { root.close-window(); }
+                }
+            }
+        }
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Palette.border.transparentize(0.5);
+        }
+    }
+
+    HorizontalLayout {
+        // ---- message list ----
+        Rectangle {
+            width: 420px;
+            VerticalLayout {
+                Rectangle {
+                    height: 56px;
+                    HorizontalLayout {
+                        padding: 10px;
+                        LineEdit {
+                            placeholder-text: "Αναζήτηση σε αποστολέα, θέμα, ετικέτες…";
+                            edited(text) => { root.search(text); }
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: Palette.border.transparentize(0.5); }
+                ListView {
+                    vertical-stretch: 1;
+                    for row in root.rows: MessageRow {
+                        item: row;
+                        font-size: root.list-font * 1px;
+                        selected: row.idx == root.selected;
+                        clicked => {
+                            root.selected = row.idx;
+                            root.open-message(row.idx);
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                background: Palette.border.transparentize(0.5);
+            }
+        }
+
+        // ---- reading pane ----
+        Rectangle {
+            horizontal-stretch: 1;
+            if root.selected < 0: Muted {
+                text: root.loaded ? "Επιλέξτε ένα μήνυμα" : "Ανοίξτε ένα αρχείο .mbox για να ξεκινήσετε";
+                font-size: 15px;
+                horizontal-alignment: center;
+            }
+            VerticalLayout {
+                visible: root.selected >= 0;
+                padding: 24px;
+                padding-bottom: 0;
+                spacing: 6px;
+                Text {
+                    text: root.subject == "" ? "(χωρίς θέμα)" : root.subject;
+                    font-size: 21px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    padding-top: 6px;
+                    spacing: 12px;
+                    Rectangle {
+                        width: 38px;
+                        height: 38px;
+                        border-radius: 19px;
+                        background: Palette.accent-background.transparentize(0.75);
+                        Text {
+                            text: root.initial;
+                            font-weight: 700;
+                            font-size: 16px;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+                        Text { text: root.from; font-weight: 600; overflow: elide; }
+                        Muted { text: "Προς: " + root.to; overflow: elide; }
+                    }
+                    VerticalLayout {
+                        spacing: 6px;
+                        Muted { text: root.date; horizontal-alignment: right; }
+                        if root.has-html: Button {
+                            text: "Προβολή στον browser";
+                            clicked => { root.open-html(); }
+                        }
+                    }
+                }
+                // Many attachments wrap onto more rows. Click opens, right click offers saving too.
+                if root.attachments.length > 0: FlexboxLayout {
+                    padding-top: 6px;
+                    spacing: 6px;
+                    for name[i] in root.attachments: Rectangle {
+                        width: btn.preferred-width;
+                        height: btn.preferred-height;
+                        ContextMenuArea {
+                            Menu {
+                                MenuItem {
+                                    title: "Άνοιγμα";
+                                    activated => { root.open-attachment(i); }
+                                }
+                                MenuItem {
+                                    title: "Αποθήκευση…";
+                                    activated => { root.save-attachment(i); }
+                                }
+                            }
+                            btn := Button {
+                                text: "📎 " + name;
+                                clicked => { root.open-attachment(i); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 10px; }
+                Rectangle { height: 1px; background: Palette.border.transparentize(0.5); }
+                sv := ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.visible-width;
+                    content-height: content.preferred-height + 32px;
+                    content := StyledText {
+                        x: 0;
+                        y: 16px;
+                        width: sv.visible-width - 16px;
+                        text: root.body;
+                        default-font-size: root.body-font * 1px;
+                        selectable: true;
+                        link-color: Palette.accent-background;
+                        default-color: Palette.foreground;
+                        link-clicked(url) => { root.link(url); }
+                    }
+                }
+            }
+        }
+    }
+    }
+
+    // ---- settings and about, over everything; a click outside or Esc closes ----
+    if root.show-settings: Rectangle {
+        background: #00000066;
+        TouchArea { clicked => { root.show-settings = false; } }
+        FocusScope {
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    root.show-settings = false;
+                    return accept;
+                }
+                reject
+            }
+        }
+        Rectangle {
+            width: min(560px, parent.width - 40px);
+            height: min(560px, parent.height - 40px);
+            border-radius: 10px;
+            background: Palette.background;
+            drop-shadow-blur: 24px;
+            drop-shadow-color: #00000055;
+            TouchArea { } // clicks on the card stay on it
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+                HorizontalLayout {
+                    Text { text: "Ρυθμίσεις"; font-size: 18px; font-weight: 700; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    IconButton {
+                        label: "Κλείσιμο";
+                        icon: "M 3 3 L 13 13 M 13 3 L 3 13";
+                        clicked => { root.show-settings = false; }
+                    }
+                }
+                TabWidget {
+                    current-index <=> root.settings-tab;
+                    Tab {
+                        title: "Εμφάνιση";
+                        GridLayout {
+                            padding: 16px;
+                            spacing: 12px;
+                            Row {
+                                Text { text: "Μέγεθος γραμμάτων στο κείμενο μηνύματος"; vertical-alignment: center; }
+                                SpinBox {
+                                    minimum: 9;
+                                    maximum: 32;
+                                    value <=> root.body-font;
+                                    edited => { root.set-fonts(root.body-font, root.list-font); }
+                                }
+                            }
+                            Row {
+                                Text { text: "Μέγεθος γραμμάτων στη λίστα μηνυμάτων"; vertical-alignment: center; }
+                                SpinBox {
+                                    minimum: 9;
+                                    maximum: 24;
+                                    value <=> root.list-font;
+                                    edited => { root.set-fonts(root.body-font, root.list-font); }
+                                }
+                            }
+                            Row { Rectangle { vertical-stretch: 1; } }
+                        }
+                    }
+                    Tab {
+                        title: "Σχετικά";
+                        ScrollView {
+                            VerticalLayout {
+                                padding: 16px;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    alignment: start;
+                                    Logo { size: 48px; }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text { text: "rmail"; font-size: 20px; font-weight: 700; }
+                                        Muted { text: "Έκδοση " + root.app-version; }
+                                    }
+                                }
+                                Text {
+                                    text: "Γρήγορη προβολή μεγάλων αρχείων .mbox (π.χ. Google Takeout), μόνο για ανάγνωση. Δεν συνδέεται πουθενά.";
+                                    wrap: word-wrap;
+                                }
+                                Text { text: "Δημιουργοί: " + root.app-authors; wrap: word-wrap; }
+                                Text {
+                                    text: "Άδεια: GNU General Public License v3.0. Μπορείτε να τη χρησιμοποιείτε, να την αλλάζετε και να τη μοιράζεστε με τους ίδιους όρους.";
+                                    wrap: word-wrap;
+                                }
+                                Rectangle { height: 6px; }
+                                Text { text: "Βιβλιοθήκες ανοιχτού κώδικα"; font-weight: 700; }
+                                for lib in [
+                                    "Slint — GPL-3.0 / Royalty-free / Commercial",
+                                    "mail-parser — Apache-2.0 ή MIT",
+                                    "html2text — MIT",
+                                    "encoding_rs — (Apache-2.0 ή MIT) και BSD-3-Clause",
+                                    "memmap2 — MIT ή Apache-2.0",
+                                    "memchr — Unlicense ή MIT",
+                                    "rfd — MIT",
+                                    "webbrowser — MIT ή Apache-2.0",
+                                    "base64 — MIT ή Apache-2.0",
+                                ]: Text { text: "•  " + lib; }
+                                Rectangle { height: 6px; }
+                                AboutSlint { }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- frameless window: outline and resize edges ----
+    Rectangle {
+        border-width: root.outline && !root.is-maximized ? 1px : 0;
+        border-color: Palette.border;
+    }
+    if !root.is-maximized && !root.native-controls: Rectangle {
+        property <length> e: 5px;
+        ResizeEdge { direction: 0; x: e; y: 0; width: parent.width - 2 * e; height: e; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { direction: 1; x: e; y: parent.height - e; width: parent.width - 2 * e; height: e; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { direction: 2; x: parent.width - e; y: e; width: e; height: parent.height - 2 * e; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { direction: 3; x: 0; y: e; width: e; height: parent.height - 2 * e; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { direction: 4; x: parent.width - e; y: 0; width: e; height: e; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { direction: 5; x: 0; y: 0; width: e; height: e; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { direction: 6; x: parent.width - e; y: parent.height - e; width: e; height: e; resize(d) => { root.resize-window(d); } }
+        ResizeEdge { direction: 7; x: 0; y: parent.height - e; width: e; height: e; resize(d) => { root.resize-window(d); } }
+    }
+}
