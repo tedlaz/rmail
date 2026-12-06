@@ -58,6 +58,18 @@ msgstr "Άνοιγμα"
 msgid "Save…"
 msgstr "Αποθήκευση…"
 
+msgid "Copy"
+msgstr "Αντιγραφή"
+
+msgid "Select all"
+msgstr "Επιλογή όλων"
+
+msgid "Saved indexes, for opening files again quickly: {}"
+msgstr "Αποθηκευμένα ευρετήρια, για γρήγορο ξανάνοιγμα αρχείων: {}"
+
+msgid "Clear"
+msgstr "Καθάρισμα"
+
 msgid "Settings"
 msgstr "Ρυθμίσεις"
 

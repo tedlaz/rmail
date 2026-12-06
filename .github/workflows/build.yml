@@ -56,7 +56,9 @@ jobs:
           cp LICENSE target/${{ matrix.target }}/release/
           tar -C target/${{ matrix.target }}/release -czf dist/rmail-${{ matrix.target }}.tar.gz rmail LICENSE
 
-      # A minimal .app so it opens from Finder. Not signed: first run needs right-click › Open.
+      # A minimal .app so it opens from Finder, ad-hoc signed as a whole bundle: the linker signs only
+      # the bare binary, and adding Info.plist and resources around it makes macOS call it "damaged".
+      # Still no Developer ID: first run needs right-click › Open (or Privacy & Security › Open Anyway).
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -78,9 +80,11 @@ jobs:
             <key>NSHighResolutionCapable</key><true/>
           </dict></plist>
           EOF
+          codesign --force --deep --sign - dist/rmail.app
+          codesign --verify --strict --verbose=2 dist/rmail.app
           (cd dist && ditto -c -k --keepParent rmail.app rmail-${{ matrix.target }}.zip && rm -rf rmail.app)
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rmail-${{ matrix.target }}
           path: dist/*
@@ -94,7 +98,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true

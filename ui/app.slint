@@ -18,6 +18,11 @@ export global Tr {
 export struct Row {
     who: string,
     subject: string,
+    // The same with search matches highlighted, shown when the flag is set.
+    who-hl: bool,
+    who-md: styled-text,
+    subject-hl: bool,
+    subject-md: styled-text,
     date: string,
     labels: string,
     idx: int,
@@ -157,19 +162,33 @@ component MessageRow inherits Rectangle {
         spacing: 3px;
         HorizontalLayout {
             spacing: 8px;
-            Text {
+            if !root.item.who-hl: Text {
                 text: root.item.who;
                 font-weight: 600;
                 font-size: root.font-size;
                 overflow: elide;
                 horizontal-stretch: 1;
             }
+            // With search matches; StyledText cannot elide, so it keeps to its first line.
+            if root.item.who-hl: StyledText {
+                text: root.item.who-md;
+                default-font-size: root.font-size;
+                default-color: Palette.foreground;
+                max-lines: 1;
+                horizontal-stretch: 1;
+            }
             Muted { text: root.item.date; font-size: root.font-size; }
         }
-        Text {
+        if !root.item.subject-hl: Text {
             text: root.item.subject == "" ? @tr("(no subject)") : root.item.subject;
             font-size: root.font-size;
             overflow: elide;
+        }
+        if root.item.subject-hl: StyledText {
+            text: root.item.subject-md;
+            default-font-size: root.font-size;
+            default-color: Palette.foreground;
+            max-lines: 1;
         }
         Muted { text: root.item.labels; overflow: elide; font-size: root.font-size - 1px; }
     }
@@ -264,6 +283,8 @@ export component App inherits Window {
     in-out property <int> selected: -1;
 
     in property <string> subject;
+    in property <bool> subject-hl;
+    in property <styled-text> subject-md;
     in property <string> from;
     in property <string> initial;
     in property <string> to;
@@ -292,10 +313,13 @@ export component App inherits Window {
     callback set-language(int);
     in-out property <bool> search-body;
     callback set-search-body(bool);
+    in-out property <string> cache-size; // as text, read when the settings open
+    callback get-cache-size() -> string;
+    callback clear-cache();
     in property <string> app-version;
     in property <string> app-authors;
 
-    changed body => { sv.content-y = 0; }
+    changed selected => { sv.content-y = 0; }
 
     // Up/down move through the list, wherever the focus is in the main view.
     fs := FocusScope {
@@ -386,7 +410,10 @@ export component App inherits Window {
                 IconButton {
                     label: @tr("Settings and about");
                     icon: "M 8 5.5 A 2.5 2.5 0 1 1 7.99 5.5 Z M 8 3 A 5 5 0 1 1 7.99 3 Z M 8 0.5 L 8 3 M 8 13 L 8 15.5 M 0.5 8 L 3 8 M 13 8 L 15.5 8 M 2.7 2.7 L 4.5 4.5 M 11.5 11.5 L 13.3 13.3 M 2.7 13.3 L 4.5 11.5 M 11.5 4.5 L 13.3 2.7";
-                    clicked => { root.show-settings = true; }
+                    clicked => {
+                        root.cache-size = root.get-cache-size();
+                        root.show-settings = true;
+                    }
                 }
             }
             VerticalLayout {
@@ -470,7 +497,12 @@ export component App inherits Window {
                 padding: 24px;
                 padding-bottom: 0;
                 spacing: 6px;
-                Text {
+                if root.subject-hl: StyledText {
+                    text: root.subject-md;
+                    default-font-size: 21px;
+                    default-color: Palette.foreground;
+                }
+                if !root.subject-hl: Text {
                     text: root.subject == "" ? @tr("(no subject)") : root.subject;
                     font-size: 21px;
                     font-weight: 700;
@@ -512,8 +544,8 @@ export component App inherits Window {
                     padding-top: 6px;
                     spacing: 6px;
                     for name[i] in root.attachments: Rectangle {
-                        width: btn.preferred-width;
-                        height: btn.preferred-height;
+                        width: btn.width;
+                        height: btn.height;
                         ContextMenuArea {
                             Menu {
                                 MenuItem {
@@ -535,20 +567,34 @@ export component App inherits Window {
                 }
                 Rectangle { height: 10px; }
                 Rectangle { height: 1px; background: Palette.border.transparentize(0.5); }
-                sv := ScrollView {
+                // Right click: copy the selected text, or select it all.
+                ContextMenuArea {
                     vertical-stretch: 1;
-                    content-width: self.visible-width;
-                    content-height: content.preferred-height + 32px;
-                    content := StyledText {
-                        x: 0;
-                        y: 16px;
-                        width: sv.visible-width - 16px;
-                        text: root.body;
-                        default-font-size: root.body-font * 1px;
-                        selectable: true;
-                        link-color: Palette.accent-background;
-                        default-color: Palette.foreground;
-                        link-clicked(url) => { root.link(url); }
+                    Menu {
+                        MenuItem {
+                            title: @tr("Copy");
+                            enabled: content.has-selection;
+                            activated => { content.copy(); }
+                        }
+                        MenuItem {
+                            title: @tr("Select all");
+                            activated => { content.select-all(); }
+                        }
+                    }
+                    sv := ScrollView {
+                        content-width: self.visible-width;
+                        content-height: content.preferred-height + 32px;
+                        content := StyledText {
+                            x: 0;
+                            y: 16px;
+                            width: sv.visible-width - 16px;
+                            text: root.body;
+                            default-font-size: root.body-font * 1px;
+                            selectable: true;
+                            link-color: Palette.accent-background;
+                            default-color: Palette.foreground;
+                            link-clicked(url) => { root.link(url); }
+                        }
                     }
                 }
             }
@@ -634,6 +680,20 @@ export component App inherits Window {
                                 Switch {
                                     checked <=> root.search-body;
                                     toggled => { root.set-search-body(root.search-body); }
+                                }
+                            }
+                            Row {
+                                Text {
+                                    text: @tr("Saved indexes, for opening files again quickly: {}", root.cache-size);
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                                Button {
+                                    text: @tr("Clear");
+                                    clicked => {
+                                        root.clear-cache();
+                                        root.cache-size = root.get-cache-size();
+                                    }
                                 }
                             }
                             Row { Rectangle { vertical-stretch: 1; } }

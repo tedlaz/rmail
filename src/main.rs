@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cache;
 mod mail;
 
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
@@ -12,6 +13,7 @@ slint::include_modules!();
 
 #[derive(Default)]
 struct State {
+    path: PathBuf,
     data: Option<Arc<Mmap>>,
     entries: Arc<Vec<Entry>>,
     query: String,
@@ -23,6 +25,16 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::default();
+}
+
+/// A sender or subject with the folded query's matches highlighted: (has any, the styled text).
+fn marked(s: &str, q: &str, bold: bool) -> (bool, StyledText) {
+    let Some(md) = mail::highlight_line(s, q) else { return (false, StyledText::default()) };
+    let md = if bold { format!("**{md}**") } else { md };
+    match StyledText::from_markdown(&md) {
+        Ok(t) => (true, t),
+        Err(_) => (false, StyledText::default()),
+    }
 }
 
 fn refresh(ui: &App) {
@@ -39,12 +51,21 @@ fn refresh(ui: &App) {
                 _ => true,
             })
             .filter(|(i, e)| q.is_empty() || e.search.contains(&q) || st.bodies.get(*i).is_some_and(|b| b.contains(&q)))
-            .map(|(i, e)| Row {
-                who: name_only(if view == 1 { &e.to } else { &e.from }).into(),
-                subject: e.subject.as_str().into(),
-                date: e.date.as_str().into(),
-                labels: e.labels.replace(',', "  ·  ").into(),
-                idx: i as i32,
+            .map(|(i, e)| {
+                let who = name_only(if view == 1 { &e.to } else { &e.from });
+                let (who_hl, who_md) = marked(&who, &q, true);
+                let (subject_hl, subject_md) = marked(&e.subject, &q, false);
+                Row {
+                    who: who.into(),
+                    subject: e.subject.as_str().into(),
+                    who_hl,
+                    who_md,
+                    subject_hl,
+                    subject_md,
+                    date: e.date.as_str().into(),
+                    labels: e.labels.replace(',', "  ·  ").into(),
+                    idx: i as i32,
+                }
             })
             .collect();
         let sent = st.entries.iter().filter(|e| e.sent).count();
@@ -74,13 +95,18 @@ fn load(ui: &App, path: PathBuf) {
                 return;
             }
         };
-        let w = weak.clone();
-        let entries = mail::index(&data, |i, n| {
-            let p = (i * 100 / n.max(1)) as i32;
-            let _ = w.upgrade_in_event_loop(move |ui| ui.set_status(Tr::get(&ui).invoke_reading_percent(p)));
+        let entries = cache::load_entries(&path).unwrap_or_else(|| {
+            let w = weak.clone();
+            let entries = mail::index(&data, |i, n| {
+                let p = (i * 100 / n.max(1)) as i32;
+                let _ = w.upgrade_in_event_loop(move |ui| ui.set_status(Tr::get(&ui).invoke_reading_percent(p)));
+            });
+            cache::save_entries(&path, &entries);
+            entries
         });
         let _ = weak.upgrade_in_event_loop(move |ui| {
             STATE.with_borrow_mut(|st| {
+                st.path = path.clone();
                 st.data = Some(data);
                 st.entries = Arc::new(entries);
                 st.bodies = Arc::default();
@@ -96,40 +122,26 @@ fn load(ui: &App, path: PathBuf) {
 
 /// When searching the text is on, decodes every message's text in the background, all cores.
 fn index_bodies(ui: &App) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     if !ui.get_search_body() {
         return;
     }
     let (data, entries) = STATE.with_borrow(|st| (st.data.clone(), st.entries.clone()));
     let Some(data) = data else { return };
+    let path = STATE.with_borrow(|st| st.path.clone());
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        let n = entries.len();
-        let done = AtomicUsize::new(0);
-        let threads = std::thread::available_parallelism().map_or(4, |t| t.get());
-        let chunk = n.div_ceil(threads).max(1);
-        let bodies: Vec<String> = std::thread::scope(|s| {
-            let parts: Vec<_> = entries
-                .chunks(chunk)
-                .map(|part| {
-                    let (data, done, weak) = (&data, &done, weak.clone());
-                    s.spawn(move || {
-                        part.iter()
-                            .map(|e| {
-                                let i = done.fetch_add(1, Ordering::Relaxed);
-                                if i % 500 == 0 {
-                                    let p = (i * 100 / n) as i32;
-                                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                                        ui.set_status(Tr::get(&ui).invoke_indexing_percent(p))
-                                    });
-                                }
-                                mail::search_text(data, e)
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-            parts.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        let bodies = cache::load_texts(&path, entries.len()).unwrap_or_else(|| {
+            let w = weak.clone();
+            let bodies = mail::par_map(
+                &entries,
+                |e| mail::search_text(&data, e),
+                |i, n| {
+                    let p = (i * 100 / n) as i32;
+                    let _ = w.upgrade_in_event_loop(move |ui| ui.set_status(Tr::get(&ui).invoke_indexing_percent(p)));
+                },
+            );
+            cache::save_texts(&path, &bodies);
+            bodies
         });
         let _ = weak.upgrade_in_event_loop(move |ui| {
             // Kept only if the same file is still open and the option still on.
@@ -151,19 +163,22 @@ fn index_bodies(ui: &App) {
 fn open_message(ui: &App, idx: usize) {
     let body = STATE.with_borrow(|st| {
         let (Some(data), Some(e)) = (st.data.as_ref(), st.entries.get(idx)) else { return None };
-        Some((e.clone(), mail::read(data, e)))
+        Some((e.clone(), mail::read(data, e, &mail::fold(&st.query))))
     });
     let Some((e, body)) = body else { return };
     ui.set_subject(e.subject.as_str().into());
+    let (hl, md) = marked(&e.subject, &STATE.with_borrow(|st| mail::fold(&st.query)), true);
+    ui.set_subject_hl(hl);
+    ui.set_subject_md(md);
     ui.set_from(e.from.as_str().into());
     let initial = e.from.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string());
     ui.set_initial(initial.unwrap_or_default().into());
     ui.set_to(e.to.as_str().into());
     ui.set_date(e.date.as_str().into());
     let styled = match &body.markdown {
-        Some(md) => StyledText::from_markdown(md).unwrap_or_else(|_| {
-            let plain = html2text::from_read(body.text.as_bytes(), 1000).unwrap_or_default();
-            StyledText::from_plain_text(&plain)
+        Some(md) => StyledText::from_markdown(md).unwrap_or_else(|_| match body.is_html {
+            true => StyledText::from_plain_text(&html2text::from_read(body.text.as_bytes(), 1000).unwrap_or_default()),
+            false => StyledText::from_plain_text(&body.text.replace('\r', "")),
         }),
         None => StyledText::from_plain_text(&body.text.replace('\r', "")),
     };
@@ -171,11 +186,11 @@ fn open_message(ui: &App, idx: usize) {
     let names: Vec<SharedString> =
         body.attachments.iter().map(|(n, d)| format!("{n} ({})", size(d.len())).into()).collect();
     ui.set_attachments(ModelRc::new(VecModel::from(names)));
-    ui.set_has_html(body.markdown.is_some());
+    ui.set_has_html(body.is_html);
     STATE.with_borrow_mut(|st| {
         st.message = e.start;
         st.attachments = body.attachments;
-        st.html = if body.markdown.is_some() { body.text } else { String::new() };
+        st.html = if body.is_html { body.text } else { String::new() };
     });
 }
 
@@ -378,6 +393,9 @@ fn main() -> Result<(), slint::PlatformError> {
         save_setting("font-list", &list.to_string());
     });
 
+    ui.on_get_cache_size(|| size(cache::size() as usize).into());
+    ui.on_clear_cache(cache::clear);
+
     let w = weak.clone();
     ui.on_set_search_body(move |on| {
         let ui = w.unwrap();
@@ -417,7 +435,11 @@ fn main() -> Result<(), slint::PlatformError> {
     let w = weak.clone();
     ui.on_search(move |q| {
         STATE.with_borrow_mut(|st| st.query = q.to_string());
-        refresh(&w.unwrap());
+        let ui = w.unwrap();
+        refresh(&ui);
+        if ui.get_selected() >= 0 {
+            open_message(&ui, ui.get_selected() as usize); // the open message's highlights follow the query
+        }
     });
 
     let w = weak.clone();
@@ -641,6 +663,7 @@ mod screenshot {
         }
         if let Some(tab) = env("RMAIL_SETTINGS").and_then(|t| t.parse().ok()) {
             ui.set_show_settings(true);
+            ui.set_cache_size(size(cache::size() as usize).into());
             ui.set_settings_tab(tab);
         }
         if env("RMAIL_DARK").is_some() {
@@ -654,6 +677,7 @@ mod screenshot {
             STATE.with_borrow_mut(|st| {
                 st.data = Some(data);
                 st.entries = Arc::new(entries);
+                st.query = env("RMAIL_QUERY").unwrap_or_default();
             });
             ui.set_file_name("old_ted.mbox".into());
             ui.set_loaded(true);
