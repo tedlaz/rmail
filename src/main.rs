@@ -395,6 +395,24 @@ fn main() -> Result<(), slint::PlatformError> {
 
     ui.on_get_cache_size(|| size(cache::size() as usize).into());
     ui.on_clear_cache(cache::clear);
+    ui.on_get_cache_files(|| {
+        let mut lines = Vec::new();
+        for (mbox, files) in cache::list() {
+            let mbox = mbox.unwrap_or_default();
+            let text = if mbox.is_empty() { "?".into() } else { mbox.clone() };
+            lines.push(CacheLine { text: text.into(), path: mbox.into(), indent: false });
+            for (f, n) in files {
+                let text = format!("{}  ({})", f.display(), size(n as usize));
+                lines.push(CacheLine { text: text.into(), path: f.to_string_lossy().as_ref().into(), indent: true });
+            }
+        }
+        ModelRc::new(VecModel::from(lines))
+    });
+    ui.on_open_folder(|path| {
+        if let Some(dir) = std::path::Path::new(path.as_str()).parent().filter(|d| d.is_dir()) {
+            let _ = open_with_system(dir);
+        }
+    });
 
     let w = weak.clone();
     ui.on_set_search_body(move |on| {

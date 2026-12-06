@@ -15,6 +15,13 @@ export global Tr {
     }
 }
 
+// A line of the saved-indexes list; a click opens the folder of `path`.
+export struct CacheLine {
+    text: string,
+    path: string,
+    indent: bool,
+}
+
 export struct Row {
     who: string,
     subject: string,
@@ -316,6 +323,9 @@ export component App inherits Window {
     in-out property <string> cache-size; // as text, read when the settings open
     callback get-cache-size() -> string;
     callback clear-cache();
+    in-out property <[CacheLine]> cache-files; // each mbox and its index files, read with cache-size
+    callback get-cache-files() -> [CacheLine];
+    callback open-folder(string);
     in property <string> app-version;
     in property <string> app-authors;
 
@@ -412,6 +422,7 @@ export component App inherits Window {
                     icon: "M 8 5.5 A 2.5 2.5 0 1 1 7.99 5.5 Z M 8 3 A 5 5 0 1 1 7.99 3 Z M 8 0.5 L 8 3 M 8 13 L 8 15.5 M 0.5 8 L 3 8 M 13 8 L 15.5 8 M 2.7 2.7 L 4.5 4.5 M 11.5 11.5 L 13.3 13.3 M 2.7 13.3 L 4.5 11.5 M 11.5 4.5 L 13.3 2.7";
                     clicked => {
                         root.cache-size = root.get-cache-size();
+                        root.cache-files = root.get-cache-files();
                         root.show-settings = true;
                     }
                 }
@@ -693,6 +704,25 @@ export component App inherits Window {
                                     clicked => {
                                         root.clear-cache();
                                         root.cache-size = root.get-cache-size();
+                                        root.cache-files = root.get-cache-files();
+                                    }
+                                }
+                            }
+                            Row {
+                                VerticalLayout {
+                                    colspan: 2;
+                                    spacing: 2px;
+                                    for line in root.cache-files: HorizontalLayout {
+                                        padding-left: line.indent ? 20px : 0px;
+                                        Text {
+                                            text: line.text;
+                                            opacity: ta.has-hover ? 1 : 0.7;
+                                            wrap: word-wrap;
+                                            ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.open-folder(line.path); }
+                                            }
+                                        }
                                     }
                                 }
                             }

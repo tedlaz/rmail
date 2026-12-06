@@ -58,6 +58,32 @@ pub fn clear() {
     }
 }
 
+/// The saved indexes, last used first: each mbox's path (None if not noted) and its index files with their sizes.
+pub fn list() -> Vec<(Option<String>, Vec<(PathBuf, u64)>)> {
+    let Some(Ok(files)) = dir().map(std::fs::read_dir) else { return Vec::new() };
+    let mut by_stem: std::collections::BTreeMap<String, (SystemTime, Option<String>, Vec<(PathBuf, u64)>)> = Default::default();
+    for f in files.flatten() {
+        let path = f.path();
+        let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else { continue };
+        let Ok(meta) = f.metadata() else { continue };
+        let slot = by_stem.entry(stem).or_insert((SystemTime::UNIX_EPOCH, None, Vec::new()));
+        slot.0 = slot.0.max(meta.modified().unwrap_or(SystemTime::UNIX_EPOCH));
+        if path.extension().is_some_and(|e| e == "path") {
+            slot.1 = std::fs::read_to_string(&path).ok();
+        } else {
+            slot.2.push((path, meta.len()));
+        }
+    }
+    let mut out: Vec<_> = by_stem.into_values().filter(|s| !s.2.is_empty()).collect();
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    out.into_iter().map(|(_, mbox, files)| (mbox, files)).collect()
+}
+
+/// Notes which mbox a cache belongs to (cache file names are hashes), for `list`; also a use.
+fn note_path(mbox: &Path, cache: &Path) {
+    let _ = std::fs::write(cache.with_extension("path"), mbox.to_string_lossy().as_bytes());
+}
+
 fn write(path: &Path, ext: &str, body: &[u8]) {
     let Some((file, key)) = file(path, ext) else { return };
     let mut out = Vec::with_capacity(body.len() + 24);
@@ -69,6 +95,7 @@ fn write(path: &Path, ext: &str, body: &[u8]) {
     // written whole, then renamed: a crash never leaves a half file under the real name
     if std::fs::write(&tmp, out).is_ok() {
         let _ = std::fs::rename(tmp, &file);
+        note_path(path, &file);
     }
     if let Some(dir) = file.parent() {
         prune(dir);
@@ -84,6 +111,7 @@ fn read(path: &Path, ext: &str) -> Option<Vec<u8>> {
     if head.take(8)? != MAGIC || head.u64()? != key[0] || head.u64()? != key[1] {
         return None;
     }
+    note_path(path, &file); // also covers caches made before `.path` files existed
     data.drain(..24);
     Some(data)
 }
@@ -202,8 +230,11 @@ fn round_trip() {
     std::fs::write(&mbox, data).unwrap();
     save_entries(&mbox, &entries);
     assert_eq!(load_entries(&mbox).map(|e| e.len()), Some(1));
+    let idx = file(&mbox, "idx").unwrap().0;
+    assert!(list().iter().any(|(m, f)| m.as_deref() == Some(&*mbox.to_string_lossy()) && f.iter().any(|(p, _)| *p == idx)));
     std::fs::write(&mbox, [&data[..], b"more"].concat()).unwrap(); // the mbox changed
     assert!(load_entries(&mbox).is_none());
     let _ = std::fs::remove_file(file(&mbox, "idx").unwrap().0);
+    let _ = std::fs::remove_file(file(&mbox, "path").unwrap().0);
     let _ = std::fs::remove_file(mbox);
 }
