@@ -97,6 +97,12 @@ msgstr "Ανάγνωση…"
 msgid "Reading… {}%"
 msgstr "Ανάγνωση… {}%"
 
+msgid "Indexing text… {}%"
+msgstr "Ευρετήριο κειμένου… {}%"
+
+msgid "Search the message text too (uses more memory)"
+msgstr "Αναζήτηση και στο κείμενο των μηνυμάτων (θέλει περισσότερη μνήμη)"
+
 msgid "Could not open: {}"
 msgstr "Δεν άνοιξε: {}"
 

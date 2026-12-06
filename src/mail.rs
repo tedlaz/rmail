@@ -155,8 +155,45 @@ pub fn entry(data: &[u8], start: usize, end: usize) -> Entry {
         }
     }
     e.sent = is_sent(&e.labels);
-    e.search = format!("{} {} {} {}", e.from, e.to, e.subject, e.labels).to_lowercase();
+    e.search = fold(&format!("{} {} {} {}", e.from, e.to, e.subject, e.labels));
     e
+}
+
+/// Text as the search compares it: no case, no Greek accents or diaeresis, final ς as σ.
+pub fn fold(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c)) // accents written as separate marks
+        .map(|c| match c {
+            'ά' => 'α',
+            'έ' => 'ε',
+            'ή' => 'η',
+            'ί' | 'ϊ' | 'ΐ' => 'ι',
+            'ό' => 'ο',
+            'ύ' | 'ϋ' | 'ΰ' => 'υ',
+            'ώ' => 'ω',
+            'ς' => 'σ',
+            c => c,
+        })
+        .collect()
+}
+
+fn charset(p: &mail_parser::MessagePart) -> Option<String> {
+    p.content_type().and_then(|c| c.attribute("charset")).map(str::to_owned)
+}
+
+/// The message's text, folded for search; attachments left out.
+pub fn search_text(data: &[u8], e: &Entry) -> String {
+    let raw = normalized(&data[e.start..e.end]);
+    let Some(msg) = MessageParser::new().parse(&raw) else { return fold(&to_str(&raw)) };
+    let text = if let Some(p) = msg.text_body().find(|p| matches!(p.kind(), PartKind::Text)) {
+        decode(&p.decoded(), charset(&p).as_deref())
+    } else if let Some(p) = msg.html_body().find(|p| matches!(p.kind(), PartKind::Html)) {
+        mail_parser::decoders::html::html_to_text(&decode(&p.decoded(), charset(&p).as_deref()))
+    } else {
+        String::new()
+    };
+    fold(&text)
 }
 
 pub fn index(data: &[u8], mut progress: impl FnMut(usize, usize)) -> Vec<Entry> {
@@ -182,9 +219,6 @@ pub fn read(data: &[u8], e: &Entry) -> Body {
     let Some(msg) = MessageParser::new().parse(&raw) else {
         body.text = to_str(&raw);
         return body;
-    };
-    let charset = |p: &mail_parser::MessagePart| {
-        p.content_type().and_then(|c| c.attribute("charset")).map(str::to_owned)
     };
     if let Some(p) = msg.html_body().find(|p| matches!(p.kind(), PartKind::Html)) {
         let html = decode(&p.decoded(), charset(&p).as_deref());
@@ -397,6 +431,10 @@ mod tests {
         assert_eq!(en.from, "Τέλης <t@x.gr>");
         let md = read(&data, &en).markdown.unwrap();
         assert!(md.contains("Άλλο **ένα** μήνυμα"), "{md}");
+        assert!(search_text(&data, &en).contains("αλλο ενα μηνυμα"));
+        assert!(en.search.contains("καλημερα σασ"));
+        assert_eq!(fold("Άλλος Φίλος ΑΪΔΟΝΙ ΐ"), "αλλοσ φιλοσ αιδονι ι");
+        assert_eq!(fold("φι\u{301}λος"), "φιλοσ");
         assert_eq!(fix_greek("Hôtel café"), "Hôtel café");
         assert_eq!(fix_greek("Î“ÎµÎ¹Î¬"), "Γειά"); // UTF-8 read as 1252
     }

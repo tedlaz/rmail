@@ -6,7 +6,7 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 use mail::Entry;
 use memmap2::Mmap;
-use slint::{ComponentHandle, ModelRc, SharedString, StyledText, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, StyledText, VecModel};
 
 slint::include_modules!();
 
@@ -18,6 +18,7 @@ struct State {
     attachments: Vec<(String, Vec<u8>)>,
     message: usize, // the open message's offset in the file, which names its attachments' folder
     html: String,
+    bodies: Arc<Vec<String>>, // each message's folded text, in `entries` order; empty unless indexed
 }
 
 thread_local! {
@@ -27,7 +28,7 @@ thread_local! {
 fn refresh(ui: &App) {
     STATE.with_borrow(|st| {
         let view = ui.get_view();
-        let q = st.query.to_lowercase();
+        let q = mail::fold(&st.query);
         let rows: Vec<Row> = st
             .entries
             .iter()
@@ -37,7 +38,7 @@ fn refresh(ui: &App) {
                 1 => e.sent,
                 _ => true,
             })
-            .filter(|(_, e)| q.is_empty() || e.search.contains(&q))
+            .filter(|(i, e)| q.is_empty() || e.search.contains(&q) || st.bodies.get(*i).is_some_and(|b| b.contains(&q)))
             .map(|(i, e)| Row {
                 who: name_only(if view == 1 { &e.to } else { &e.from }).into(),
                 subject: e.subject.as_str().into(),
@@ -82,11 +83,67 @@ fn load(ui: &App, path: PathBuf) {
             STATE.with_borrow_mut(|st| {
                 st.data = Some(data);
                 st.entries = Arc::new(entries);
+                st.bodies = Arc::default();
             });
             ui.set_loaded(true);
             ui.set_status("".into());
             refresh(&ui);
             save_setting("last", &path.to_string_lossy());
+            index_bodies(&ui);
+        });
+    });
+}
+
+/// When searching the text is on, decodes every message's text in the background, all cores.
+fn index_bodies(ui: &App) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    if !ui.get_search_body() {
+        return;
+    }
+    let (data, entries) = STATE.with_borrow(|st| (st.data.clone(), st.entries.clone()));
+    let Some(data) = data else { return };
+    let weak = ui.as_weak();
+    std::thread::spawn(move || {
+        let n = entries.len();
+        let done = AtomicUsize::new(0);
+        let threads = std::thread::available_parallelism().map_or(4, |t| t.get());
+        let chunk = n.div_ceil(threads).max(1);
+        let bodies: Vec<String> = std::thread::scope(|s| {
+            let parts: Vec<_> = entries
+                .chunks(chunk)
+                .map(|part| {
+                    let (data, done, weak) = (&data, &done, weak.clone());
+                    s.spawn(move || {
+                        part.iter()
+                            .map(|e| {
+                                let i = done.fetch_add(1, Ordering::Relaxed);
+                                if i % 500 == 0 {
+                                    let p = (i * 100 / n) as i32;
+                                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                                        ui.set_status(Tr::get(&ui).invoke_indexing_percent(p))
+                                    });
+                                }
+                                mail::search_text(data, e)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            parts.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        });
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            // Kept only if the same file is still open and the option still on.
+            let current = STATE.with_borrow_mut(|st| {
+                let same = Arc::ptr_eq(&st.entries, &entries) && ui.get_search_body();
+                if same {
+                    st.bodies = Arc::new(bodies);
+                }
+                same
+            });
+            if current {
+                ui.set_status("".into());
+                refresh(&ui);
+            }
         });
     });
 }
@@ -266,6 +323,7 @@ fn settings(ui: &App) {
     if let Some(n) = font("font-list") {
         ui.set_list_font(n);
     }
+    ui.set_search_body(setting("search-body").is_some_and(|s| s.trim() == "1"));
     let language = setting("language").and_then(|s| s.trim().parse().ok()).filter(|l| (0..3).contains(l));
     if let Some(l) = language {
         ui.set_language(l);
@@ -320,6 +378,18 @@ fn main() -> Result<(), slint::PlatformError> {
         save_setting("font-list", &list.to_string());
     });
 
+    let w = weak.clone();
+    ui.on_set_search_body(move |on| {
+        let ui = w.unwrap();
+        save_setting("search-body", if on { "1" } else { "0" });
+        if on {
+            index_bodies(&ui);
+        } else {
+            STATE.with_borrow_mut(|st| st.bodies = Arc::default());
+            refresh(&ui);
+        }
+    });
+
     ui.on_set_language(|l| {
         apply_language(l);
         save_setting("language", &l.to_string());
@@ -352,6 +422,22 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let w = weak.clone();
     ui.on_open_message(move |i| open_message(&w.unwrap(), i as usize));
+
+    // Up/down: the previous or next row of the list as shown; returns its position, or -1.
+    let w = weak.clone();
+    ui.on_step(move |d| {
+        let ui = w.unwrap();
+        let rows = ui.get_rows();
+        let n = rows.row_count() as i32;
+        let cur = rows.iter().position(|r| r.idx == ui.get_selected()).map_or(-1, |p| p as i32);
+        let p = if cur < 0 { if d > 0 { 0 } else { n - 1 } } else { (cur + d).clamp(0, n - 1) };
+        let Some(row) = rows.row_data(p as usize) else { return -1 };
+        if p != cur {
+            ui.set_selected(row.idx);
+            open_message(&ui, row.idx as usize);
+        }
+        p
+    });
 
     let w = weak.clone();
     ui.on_open_attachment(move |i| {
@@ -573,7 +659,6 @@ mod screenshot {
             ui.set_loaded(true);
             ui.set_view(env("RMAIL_VIEW").and_then(|v| v.parse().ok()).unwrap_or(0));
             refresh(&ui);
-            use slint::Model;
             if let Some(row) = env("RMAIL_PICK").and_then(|v| v.parse().ok()).and_then(|n| ui.get_rows().row_data(n)) {
                 ui.set_selected(row.idx);
                 open_message(&ui, row.idx as usize);

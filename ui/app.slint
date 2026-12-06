@@ -1,10 +1,11 @@
-import { LineEdit, Button, ListView, ScrollView, Palette, SpinBox, TabWidget, AboutSlint, ComboBox } from "std-widgets.slint";
+import { LineEdit, Button, ListView, ScrollView, Palette, SpinBox, TabWidget, AboutSlint, ComboBox, Switch } from "std-widgets.slint";
 export { Palette }
 
 // Texts the Rust side shows (status, dialogs), translated with the rest of the UI.
 export global Tr {
     public pure function reading() -> string { @tr("Reading…") }
     public pure function reading-percent(p: int) -> string { @tr("Reading… {}%", p) }
+    public pure function indexing-percent(p: int) -> string { @tr("Indexing text… {}%", p) }
     public pure function cannot-open(error: string) -> string { @tr("Could not open: {}", error) }
     public pure function not-saved(error: string) -> string { @tr("Could not save: {}", error) }
     public pure function all-files() -> string { @tr("All files") }
@@ -179,6 +180,31 @@ component MessageRow inherits Rectangle {
     }
 }
 
+// A button that fills with a strong colour under the mouse.
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <color> hover-color;
+    callback clicked;
+    property <bool> hot: ta.has-hover;
+    height: 30px;
+    width: label.preferred-width + 24px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: hot ? hover-color : Palette.border;
+    background: ta.pressed ? hover-color.darker(0.2) : hot ? hover-color : Palette.control-background;
+    accessible-role: button;
+    accessible-label: text;
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    label := Text {
+        text: root.text;
+        color: root.hot ? white : Palette.foreground;
+        vertical-alignment: center;
+    }
+}
+
 component Logo inherits Rectangle {
     in property <length> size;
     width: size;
@@ -249,6 +275,7 @@ export component App inherits Window {
     callback set-view(int);
     callback search(string);
     callback open-message(int);
+    callback step(int) -> int;
     callback open-attachment(int);
     callback save-attachment(int);
     callback link(string);
@@ -263,11 +290,30 @@ export component App inherits Window {
     callback set-fonts(int, int);
     in-out property <int> language; // 0 system, 1 Greek, 2 English
     callback set-language(int);
+    in-out property <bool> search-body;
+    callback set-search-body(bool);
     in property <string> app-version;
     in property <string> app-authors;
 
     changed body => { sv.content-y = 0; }
 
+    // Up/down move through the list, wherever the focus is in the main view.
+    fs := FocusScope {
+    init => { self.focus(); }
+    capture-key-pressed(e) => {
+        if e.text != Key.UpArrow && e.text != Key.DownArrow { return reject; }
+        let p = root.step(e.text == Key.UpArrow ? -1 : 1);
+        if p >= 0 && root.rows.length > 0 {
+            // Rows are all the same height; scroll just enough to show the new one.
+            let h = lv.content-height / root.rows.length;
+            if p * h < -lv.content-y {
+                lv.content-y = -p * h;
+            } else if (p + 1) * h > lv.visible-height - lv.content-y {
+                lv.content-y = lv.visible-height - (p + 1) * h;
+            }
+        }
+        accept
+    }
     VerticalLayout {
     // ---- top bar ----
     Rectangle {
@@ -390,7 +436,7 @@ export component App inherits Window {
                     }
                 }
                 Rectangle { height: 1px; background: Palette.border.transparentize(0.5); }
-                ListView {
+                lv := ListView {
                     vertical-stretch: 1;
                     for row in root.rows: MessageRow {
                         item: row;
@@ -399,6 +445,7 @@ export component App inherits Window {
                         clicked => {
                             root.selected = row.idx;
                             root.open-message(row.idx);
+                            fs.focus();
                         }
                     }
                 }
@@ -453,8 +500,9 @@ export component App inherits Window {
                     VerticalLayout {
                         spacing: 6px;
                         Muted { text: root.date; horizontal-alignment: right; }
-                        if root.has-html: Button {
+                        if root.has-html: Chip {
                             text: @tr("View in browser");
+                            hover-color: #2e7d32;
                             clicked => { root.open-html(); }
                         }
                     }
@@ -477,8 +525,9 @@ export component App inherits Window {
                                     activated => { root.save-attachment(i); }
                                 }
                             }
-                            btn := Button {
+                            btn := Chip {
                                 text: "📎 " + name;
+                                hover-color: Palette.accent-background;
                                 clicked => { root.open-attachment(i); }
                             }
                         }
@@ -504,6 +553,7 @@ export component App inherits Window {
                 }
             }
         }
+    }
     }
     }
 
@@ -573,6 +623,17 @@ export component App inherits Window {
                                     model: [@tr("System default"), "Ελληνικά", "English"];
                                     current-index <=> root.language;
                                     selected => { root.set-language(root.language); }
+                                }
+                            }
+                            Row {
+                                Text {
+                                    text: @tr("Search the message text too (uses more memory)");
+                                    vertical-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                                Switch {
+                                    checked <=> root.search-body;
+                                    toggled => { root.set-search-body(root.search-body); }
                                 }
                             }
                             Row { Rectangle { vertical-stretch: 1; } }
